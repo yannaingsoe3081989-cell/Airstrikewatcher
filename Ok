@@ -1,0 +1,111 @@
+import 'package:flutter/material.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'dart:async';
+import 'package:http/http.dart' as http;
+import 'dart:convert';
+
+void main() => runApp(const AirRaidAlertApp());
+
+class AirRaidAlertApp extends StatelessWidget {
+  const AirRaidAlertApp({Key? key}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData.dark(), // ညဘက်ကြည့်ရလွယ်အောင် Dark Mode သုံးထားပါတယ်
+      home: const MapTrackingScreen(),
+    );
+  }
+}
+
+class MapTrackingScreen extends StatefulWidget {
+  const MapTrackingScreen({Key? key}) : super(key: key);
+
+  @override
+  _MapTrackingScreenState createState() => _MapTrackingScreenState();
+}
+
+class _MapTrackingScreenState extends State<MapTrackingScreen> {
+  late GoogleMapController mapController;
+  final Set<Marker> _markers = {};
+  Timer? _timer;
+
+  // သင့် Python Backend API IP/Domain ကို ဒီမှာထည့်ပါ
+  final String backendUrl = "https://your-backend-api.com/api/check-sky"; 
+
+  // မြန်မာနိုင်ငံအလယ်ပိုင်း ဗဟိုပြုမြေပုံတည်နေရာ
+  static const LatLng _center = LatLng(21.9162, 95.9560);
+
+  @override
+  void initState() {
+    super.initState();
+    // ၅ စက္ကန့်တစ်ကြိမ် လေယာဉ်တည်နေရာအသစ်ကို Backend ကနေ လှမ်းဆွဲမည့် Loop
+    _timer = Timer.periodic(const Duration(seconds: 5), (timer) => fetchJetLocations());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> fetchJetLocations() async {
+    try {
+      final response = await http.get(Uri.parse(backendUrl));
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        if (data['status'] == 'Danger') {
+          final List flights = data['flights'];
+          setState(() {
+            _markers.clear();
+            for (var jet in flights) {
+              _markers.add(
+                Marker(
+                  markerId: MarkerId(jet['icao'] ?? jet['callsign']),
+                  position: LatLng(jet['lat'], jet['lon']),
+                  icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueRed), // အနီရောင်အချက်ပြ
+                  infoWindow: InfoWindow(
+                    title: "🚨 ${jet['callsign']}",
+                    snippet: "အမြင့်ပေ: ${jet['altitude']} ft | အမြန်နှုန်း: ${jet['speed']} knots",
+                  ),
+                ),
+              );
+            }
+          });
+        } else {
+          // စစ်လေယာဉ်မရှိပါက Marker များကို ရှင်းထုတ်မည်
+          setState(() {
+            _markers.clear();
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint("Error fetching data: $e");
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('⚠️ Real-time လေကြောင်းရန်စောင့်ကြည့်စနစ်'),
+        backgroundColor: Colors.red[900],
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            onPressed: fetchJetLocations,
+          )
+        ],
+      ),
+      body: GoogleMap(
+        onMapCreated: (controller) => mapController = controller,
+        initialCameraPosition: const CameraPosition(
+          target: _center,
+          zoom: 6.5,
+        ),
+        markers: _markers,
+      ),
+    );
+  }
+}
